@@ -92,9 +92,6 @@
 //===========================================================================
 
 // A delta homes the three towers up against the max endstops: there are no min endstops.
-// Comment this out to disable the endstop pullup resistors. The pullups are needed if you
-// directly connect a mechanical endswitch between the signal and ground pins.
-#define ENDSTOPPULLUPS
 
 // Set to true to invert the logic of the endstop.
 const bool X_MAX_ENDSTOP_INVERTING = true;

@@ -603,10 +603,9 @@ void home_all_axes()
 void move_to(float x, float y, float z, float feed_mm_s)
 {
   int saved = feedmultiply;
-  float saved_feed = feedrate, saved_segments = delta_segments_per_second;
+  float saved_feed = feedrate;
   feedmultiply = 100;
   feedrate = feed_mm_s * 60;
-  delta_segments_per_second = PROBE_TRAVEL_SEGMENTS_PER_SECOND;  // a travel move does not have to follow its line closely
   destination[X_AXIS] = x;
   destination[Y_AXIS] = y;
   destination[Z_AXIS] = z;
@@ -614,7 +613,6 @@ void move_to(float x, float y, float z, float feed_mm_s)
   prepare_move();
   feedrate = saved_feed;
   feedmultiply = saved;
-  delta_segments_per_second = saved_segments;
 }
 
 // An extruder only move, one block, exactly mm long whatever M221 says.
@@ -1312,6 +1310,22 @@ void calculate_delta(float cartesian[3])
   delta[Z_AXIS] = sqrt(delta_diagonal_rod_2 - sq(delta_tower3_x - cartesian[X_AXIS]) - sq(delta_tower3_y - cartesian[Y_AXIS])) + z;
 }
 
+// No extrusion with a cold nozzle, and not of a very long piece at once: the extruder part of the move is dropped
+// (said once, not for every piece of the move) and the extruder counts as if it had moved
+static void drop_unusable_extrusion()
+{
+  float e = destination[E_AXIS] - current_position[E_AXIS];
+  if (e == 0 || (degHotend(0) >= extrude_min_temp && fabs(e) <= EXTRUDE_MAXLENGTH)) return;
+  SERIAL_ECHO_START;
+  if (degHotend(0) < extrude_min_temp) {
+    SERIAL_ECHOLNPGM(MSG_ERR_COLD_EXTRUDE_STOP);
+  } else {
+    SERIAL_ECHOLNPGM(MSG_ERR_LONG_EXTRUDE_STOP);
+  }
+  plan_set_e_position(destination[E_AXIS]);
+  current_position[E_AXIS] = destination[E_AXIS];
+}
+
 void prepare_move()
 {
   clamp_to_software_endstops(destination);
@@ -1324,22 +1338,10 @@ void prepare_move()
     return;
   }
 
+  drop_unusable_extrusion();
   float difference[NUM_AXIS];
   for (int8_t i = 0; i < NUM_AXIS; i++) {
     difference[i] = destination[i] - current_position[i];
-  }
-  // No extrusion with a cold nozzle, and not of a very long piece at once: the extruder part of the move is skipped
-  // (said once, not for every segment of the move) and the extruder counts as if it had moved
-  if (difference[E_AXIS] != 0 && (degHotend(0) < extrude_min_temp || fabs(difference[E_AXIS]) > EXTRUDE_MAXLENGTH)) {
-    SERIAL_ECHO_START;
-    if (degHotend(0) < extrude_min_temp) {
-      SERIAL_ECHOLNPGM(MSG_ERR_COLD_EXTRUDE_STOP);
-    } else {
-      SERIAL_ECHOLNPGM(MSG_ERR_LONG_EXTRUDE_STOP);
-    }
-    plan_set_e_position(destination[E_AXIS]);
-    current_position[E_AXIS] = destination[E_AXIS];
-    difference[E_AXIS] = 0;
   }
   float cartesian_mm = sqrt(sq(difference[X_AXIS]) +
                             sq(difference[Y_AXIS]) +
@@ -1413,19 +1415,8 @@ void prepare_arc_move(char isclockwise)
       return;
     }
   }
-  // like prepare_move(): no extrusion with a cold nozzle or of a very long piece (said once, not for every segment of the arc)
+  drop_unusable_extrusion();
   float e_travel = destination[E_AXIS] - current_position[E_AXIS];
-  if (e_travel != 0 && (degHotend(0) < extrude_min_temp || fabs(e_travel) > EXTRUDE_MAXLENGTH)) {
-    SERIAL_ECHO_START;
-    if (degHotend(0) < extrude_min_temp) {
-      SERIAL_ECHOLNPGM(MSG_ERR_COLD_EXTRUDE_STOP);
-    } else {
-      SERIAL_ECHOLNPGM(MSG_ERR_LONG_EXTRUDE_STOP);
-    }
-    plan_set_e_position(destination[E_AXIS]);
-    current_position[E_AXIS] = destination[E_AXIS];
-    e_travel = 0;
-  }
   if (e_travel > 0.0001 && axis_known_position[X_AXIS] && axis_known_position[Y_AXIS] && axis_known_position[Z_AXIS])
     filament_note_extrusion();  // from now on running out of filament matters
   if (feedrate == 0) feedrate = 1.0;  // G2 F0 would divide by zero

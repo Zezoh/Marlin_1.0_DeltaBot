@@ -52,9 +52,7 @@
 #define FAN_PIN            9
 #define FAN_SAFETY_PIN     8   // the on/off safety fan of FAN_DUAL (the RAMPS bed output)
 #define HEATER_0_PIN      10
-#define HEATER_BED_PIN    -1
 
 #define TEMP_0_PIN         13  // ANALOG NUMBERING
-#define TEMP_BED_PIN       -1  // A14 is the FSR input
 
 #endif //__PINS_H

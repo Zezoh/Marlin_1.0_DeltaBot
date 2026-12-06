@@ -72,6 +72,4 @@ private:
 };
 extern CardReader card;
 
-#define IS_SD_PRINTING (card.sdprinting)
-
 #endif
