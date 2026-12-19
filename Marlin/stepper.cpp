@@ -321,15 +321,20 @@ FORCE_INLINE void set_directions()
     old_##axis##_##mm##_endstop = endstop;                                             \
   }
 
+// The step pins are written without a critical section: the interrupt is not interrupted itself, and the one-instruction
+// write the critical section protects only matters for ports above 0x100 (the Z step pin), where the guard costs
+// about 10 cycles and makes the compiler reload every variable from memory after it.
+#define STEP_WRITE(IO, v) _WRITE_NC(IO, v)
+
 // Do a step of a motor if its bresenham counter overflows. moved_axis counts the steps of this interrupt (with their
 // sign); they are added to count_position once, when the steps of the interrupt are done.
-#define STEP_AXIS(AXIS, axis)                          \
-  counter_##axis += steps_##axis;                      \
-  if (counter_##axis > 0) {                            \
-    WRITE(AXIS##_STEP_PIN, !INVERT_##AXIS##_STEP_PIN); \
-    counter_##axis -= events_total;                    \
-    moved_##axis += dir_##axis;                        \
-    WRITE(AXIS##_STEP_PIN, INVERT_##AXIS##_STEP_PIN);  \
+#define STEP_AXIS(AXIS, axis)                               \
+  c_##axis += s_##axis;                                     \
+  if (c_##axis > 0) {                                       \
+    STEP_WRITE(AXIS##_STEP_PIN, !INVERT_##AXIS##_STEP_PIN); \
+    c_##axis -= n_total;                                    \
+    moved_##axis += dir_##axis;                             \
+    STEP_WRITE(AXIS##_STEP_PIN, INVERT_##AXIS##_STEP_PIN);  \
   }
 
 // "The Stepper Driver Interrupt" - This timer interrupt is the workhorse.
@@ -382,6 +387,10 @@ ISR(TIMER1_COMPA_vect)
   const int8_t dir_x = count_direction[X_AXIS], dir_y = count_direction[Y_AXIS], dir_z = count_direction[Z_AXIS], dir_e = count_direction[E_AXIS];
   int8_t moved_x = 0, moved_y = 0, moved_z = 0, moved_e = 0;
   uint16_t done = step_events_completed;
+  // the counters and step counts live in registers for the steps of this interrupt (the compiler does not keep
+  // file-scope variables in registers around the writes to the step pins)
+  int16_t c_x = counter_x, c_y = counter_y, c_z = counter_z, c_e = counter_e;
+  const int16_t s_x = steps_x, s_y = steps_y, s_z = steps_z, s_e = steps_e, n_total = events_total;
   for (int8_t i = 0; i < step_loops; i++) {  // Take multiple steps per interrupt (for high speed moves)
     MSerial.checkRx();                       // Check for serial chars.
 
@@ -389,18 +398,22 @@ ISR(TIMER1_COMPA_vect)
     STEP_AXIS(Y, y)
     STEP_AXIS(Z, z)
 
-    counter_e += steps_e;
-    if (counter_e > 0) {
-      WRITE_E_STEP(!INVERT_E_STEP_PIN);
-      counter_e -= events_total;
+    c_e += s_e;
+    if (c_e > 0) {
+      STEP_WRITE(E0_STEP_PIN, !INVERT_E_STEP_PIN);
+      c_e -= n_total;
       moved_e += dir_e;
-      WRITE_E_STEP(INVERT_E_STEP_PIN);
+      STEP_WRITE(E0_STEP_PIN, INVERT_E_STEP_PIN);
     }
 
     done++;
-    if (done >= events_total) break;
+    if (done >= n_total) break;
   }
   step_events_completed = done;
+  counter_x = c_x;
+  counter_y = c_y;
+  counter_z = c_z;
+  counter_e = c_e;
   count_position[X_AXIS] += moved_x;
   count_position[Y_AXIS] += moved_y;
   count_position[Z_AXIS] += moved_z;
