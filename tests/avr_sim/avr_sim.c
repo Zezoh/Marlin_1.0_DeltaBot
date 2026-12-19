@@ -184,6 +184,8 @@ static void send_line(const char *l)
 // cycles spent in one function (the stepper interrupt): prof <start> <end> in hex (byte addresses), profclear, profshow
 static unsigned prof_lo = 0, prof_hi = 0;
 static unsigned long long prof_cycles = 0, prof_calls = 0, prof_total_from = 0;
+static unsigned long long prof_entries[400000];  // the cycle of every entry into the function
+static long prof_nentries = 0;
 static unsigned long long prof_hist[1 << 16];  // cycles spent at each instruction of the function (by word offset)
 
 static void run_ms(double ms)
@@ -209,7 +211,10 @@ static void run_ms(double ms)
     if (prof_hi && pc0 >= prof_lo && pc0 < prof_hi) {
       prof_cycles += avr->cycle - c0;
       prof_hist[((pc0 - prof_lo) >> 1) & 0xffff] += avr->cycle - c0;
-      if (pc0 == prof_lo) prof_calls++;
+      if (pc0 == prof_lo) {
+        prof_calls++;
+        if (prof_nentries < 400000) prof_entries[prof_nentries++] = c0;
+      }
     }
     if (getenv("AVR_DEBUG")) {
       static long n = 0;
@@ -347,8 +352,15 @@ int main(int argc, char **argv)
       sscanf(arg, "%x %x", &prof_lo, &prof_hi);
     } else if (!strcmp(line, "profclear")) {
       prof_cycles = prof_calls = 0;
+      prof_nentries = 0;
       memset(prof_hist, 0, sizeof(prof_hist));
       prof_total_from = avr->cycle;
+    } else if (!strcmp(line, "profentries")) {  // profentries <file>: the cycle of every entry into the profiled function
+      FILE *f = fopen(arg, "w");
+      if (f) {
+        for (long i = 0; i < prof_nentries; i++) fprintf(f, "%llu\n", prof_entries[i]);
+        fclose(f);
+      }
     } else if (!strcmp(line, "profdump")) {  // profdump <file>: "address cycles" for every instruction that ran
       FILE *f = fopen(arg, "w");
       if (f) {
