@@ -40,11 +40,15 @@ block_t *current_block;  // A pointer to the block currently being traced
 //===========================================================================
 // Variables used by the stepper driver interrupt
 static unsigned char out_bits;  // The direction bits of the current block
-static long counter_x,          // Counter variables for the bresenham line tracer
+// A block has at most MAX_BLOCK_STEP_EVENTS step events (plan_buffer_line splits longer moves): its counters and counts are
+// 16 bit, which on an 8 bit processor takes about half the time of 32 bit ones in every step of the interrupt.
+static int16_t counter_x,  // Counter variables for the bresenham line tracer
     counter_y,
     counter_z,
     counter_e;
-volatile static unsigned long step_events_completed;  // The number of step events executed in the current block
+static int16_t steps_x, steps_y, steps_z, steps_e;  // the current block's steps of each axis
+static uint16_t events_total;                       // ... and its step events
+volatile static uint16_t step_events_completed;     // The number of step events executed in the current block
 static long acceleration_time, deceleration_time;
 static unsigned short acc_step_rate;  // needed for deceleration start point
 static char step_loops;
@@ -312,19 +316,20 @@ FORCE_INLINE void set_directions()
     if (endstop && old_##axis##_##mm##_endstop && (current_block->steps_##axis > 0)) { \
       endstops_trigsteps[AXIS##_AXIS] = count_position[AXIS##_AXIS];                   \
       endstop_##axis##_hit = true;                                                     \
-      step_events_completed = current_block->step_event_count;                         \
+      step_events_completed = events_total;                                            \
     }                                                                                  \
     old_##axis##_##mm##_endstop = endstop;                                             \
   }
 
-// Do a step of a motor if its bresenham counter overflows
-#define STEP_AXIS(AXIS, axis)                                    \
-  counter_##axis += current_block->steps_##axis;                 \
-  if (counter_##axis > 0) {                                      \
-    WRITE(AXIS##_STEP_PIN, !INVERT_##AXIS##_STEP_PIN);           \
-    counter_##axis -= current_block->step_event_count;           \
-    count_position[AXIS##_AXIS] += count_direction[AXIS##_AXIS]; \
-    WRITE(AXIS##_STEP_PIN, INVERT_##AXIS##_STEP_PIN);            \
+// Do a step of a motor if its bresenham counter overflows. moved_axis counts the steps of this interrupt (with their
+// sign); they are added to count_position once, when the steps of the interrupt are done.
+#define STEP_AXIS(AXIS, axis)                          \
+  counter_##axis += steps_##axis;                      \
+  if (counter_##axis > 0) {                            \
+    WRITE(AXIS##_STEP_PIN, !INVERT_##AXIS##_STEP_PIN); \
+    counter_##axis -= events_total;                    \
+    moved_##axis += dir_##axis;                        \
+    WRITE(AXIS##_STEP_PIN, INVERT_##AXIS##_STEP_PIN);  \
   }
 
 // "The Stepper Driver Interrupt" - This timer interrupt is the workhorse.
@@ -336,7 +341,12 @@ ISR(TIMER1_COMPA_vect)
     current_block = plan_get_current_block();  // NULL if the buffer is empty
     if (current_block != NULL) {
       trapezoid_generator_reset();
-      counter_x = -(current_block->step_event_count >> 1);
+      events_total = current_block->step_event_count;
+      steps_x = current_block->steps_x;
+      steps_y = current_block->steps_y;
+      steps_z = current_block->steps_z;
+      steps_e = current_block->steps_e;
+      counter_x = -(int16_t)(events_total >> 1);
       counter_y = counter_x;
       counter_z = counter_x;
       counter_e = counter_x;
@@ -360,7 +370,7 @@ ISR(TIMER1_COMPA_vect)
     if (delta > probe_peak) probe_peak = delta;
     if (delta >= probe_threshold) {
       probe_hit = true;
-      step_events_completed = current_block->step_event_count;
+      step_events_completed = events_total;
     } else if (fsr_seq != probe_seq) {  // a new reading, no contact: the reference follows slow drift
       probe_seq = fsr_seq;
       long r = probe_ref16;
@@ -369,6 +379,9 @@ ISR(TIMER1_COMPA_vect)
     }
   }
 
+  const int8_t dir_x = count_direction[X_AXIS], dir_y = count_direction[Y_AXIS], dir_z = count_direction[Z_AXIS], dir_e = count_direction[E_AXIS];
+  int8_t moved_x = 0, moved_y = 0, moved_z = 0, moved_e = 0;
+  uint16_t done = step_events_completed;
   for (int8_t i = 0; i < step_loops; i++) {  // Take multiple steps per interrupt (for high speed moves)
     MSerial.checkRx();                       // Check for serial chars.
 
@@ -376,22 +389,27 @@ ISR(TIMER1_COMPA_vect)
     STEP_AXIS(Y, y)
     STEP_AXIS(Z, z)
 
-    counter_e += current_block->steps_e;
+    counter_e += steps_e;
     if (counter_e > 0) {
       WRITE_E_STEP(!INVERT_E_STEP_PIN);
-      counter_e -= current_block->step_event_count;
-      count_position[E_AXIS] += count_direction[E_AXIS];
+      counter_e -= events_total;
+      moved_e += dir_e;
       WRITE_E_STEP(INVERT_E_STEP_PIN);
     }
 
-    step_events_completed += 1;
-    if (step_events_completed >= current_block->step_event_count) break;
+    done++;
+    if (done >= events_total) break;
   }
+  step_events_completed = done;
+  count_position[X_AXIS] += moved_x;
+  count_position[Y_AXIS] += moved_y;
+  count_position[Z_AXIS] += moved_z;
+  count_position[E_AXIS] += moved_e;
 
   // Calculate the new timer value
   unsigned short timer;
   unsigned short step_rate;
-  if (step_events_completed <= (unsigned long int)current_block->accelerate_until) {
+  if (step_events_completed <= (uint16_t)current_block->accelerate_until) {
     MultiU24X24toH16(acc_step_rate, acceleration_time, current_block->acceleration_rate);
     acc_step_rate += current_block->initial_rate;
 
@@ -403,7 +421,7 @@ ISR(TIMER1_COMPA_vect)
     timer = calc_timer(acc_step_rate);
     OCR1A = timer;
     acceleration_time += timer;
-  } else if (step_events_completed > (unsigned long int)current_block->decelerate_after) {
+  } else if (step_events_completed > (uint16_t)current_block->decelerate_after) {
     MultiU24X24toH16(step_rate, deceleration_time, current_block->acceleration_rate);
 
     if (step_rate > acc_step_rate) {  // Check step_rate stays positive
@@ -427,7 +445,7 @@ ISR(TIMER1_COMPA_vect)
   }
 
   // If the current block is finished, reset the pointer
-  if (step_events_completed >= current_block->step_event_count) {
+  if (step_events_completed >= events_total) {
     current_block = NULL;
     plan_discard_current_block();
   }

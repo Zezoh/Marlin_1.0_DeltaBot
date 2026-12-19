@@ -55,6 +55,9 @@ typedef struct {
   volatile char busy;
 } block_t;
 
+// The most step events one block has: the stepper interrupt counts them with 16 bit numbers
+#define MAX_BLOCK_STEP_EVENTS 32767
+
 // Initialize the motion plan subsystem
 void plan_init();
 

@@ -181,6 +181,10 @@ static void send_line(const char *l)
   inbuf[inhead++] = '\n';
 }
 
+// cycles spent in one function (the stepper interrupt): prof <start> <end> in hex (byte addresses), profclear, profshow
+static unsigned prof_lo = 0, prof_hi = 0;
+static unsigned long long prof_cycles = 0, prof_calls = 0, prof_total_from = 0;
+
 static void run_ms(double ms)
 {
   avr_cycle_count_t end = avr->cycle + (avr_cycle_count_t)(ms * 16000.0);
@@ -198,7 +202,13 @@ static void run_ms(double ms)
       avr->data[0xC0] |= 0x20;
       udre_forced = 1;
     }
+    unsigned pc0 = avr->pc;
+    avr_cycle_count_t c0 = avr->cycle;
     int st = avr_run(avr);
+    if (prof_hi && pc0 >= prof_lo && pc0 < prof_hi) {
+      prof_cycles += avr->cycle - c0;
+      if (pc0 == prof_lo) prof_calls++;
+    }
     if (getenv("AVR_DEBUG")) {
       static long n = 0;
       static int lastst = -1;
@@ -331,6 +341,14 @@ int main(int argc, char **argv)
         if ((k + 1) % 12 == 0) printf("\n  ");
       }
       printf("\n");
+    } else if (!strcmp(line, "prof")) {
+      sscanf(arg, "%x %x", &prof_lo, &prof_hi);
+    } else if (!strcmp(line, "profclear")) {
+      prof_cycles = prof_calls = 0;
+      prof_total_from = avr->cycle;
+    } else if (!strcmp(line, "profshow")) {
+      double total = (double)(avr->cycle - prof_total_from);
+      printf("  stepper interrupt: %llu calls, %.0f cycles each, %.1f%% of the processor\n", prof_calls, prof_calls ? (double)prof_cycles / prof_calls : 0.0, total > 0 ? 100.0 * prof_cycles / total : 0.0);
     } else if (!strcmp(line, "dump")) {  // dump <file>: every recorded step as "cycle tower direction" (tower 0..2, 3 = E)
       FILE *f = fopen(arg, "w");
       if (f) {

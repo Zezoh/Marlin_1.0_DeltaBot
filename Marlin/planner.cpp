@@ -308,6 +308,21 @@ void plan_buffer_line(const float &x, const float &y, const float &z, const floa
     }
   }
 
+  // A block has at most MAX_BLOCK_STEP_EVENTS step events (the stepper counts them with 16 bit): a longer move is two blocks
+  {
+    long most = labs(target[E_AXIS] - position[E_AXIS]) * extrudemultiply / 100;
+    for (uint8_t axis = X_AXIS; axis <= Z_AXIS; axis++) most = max(most, labs(target[axis] - position[axis]));
+    if (most > MAX_BLOCK_STEP_EVENTS) {
+      long mid[NUM_AXIS];
+      for (uint8_t axis = 0; axis < NUM_AXIS; axis++) mid[axis] = position[axis] + (target[axis] - position[axis]) / 2;
+      plan_buffer_line(mid[X_AXIS] / axis_steps_per_unit[X_AXIS], mid[Y_AXIS] / axis_steps_per_unit[Y_AXIS],
+                       mid[Z_AXIS] / axis_steps_per_unit[Z_AXIS], mid[E_AXIS] / axis_steps_per_unit[E_AXIS],
+                       feed_rate, extruder, cartesian_mm / 2);
+      plan_buffer_line(x, y, z, e, feed_rate, extruder, cartesian_mm / 2);
+      return;
+    }
+  }
+
   // Prepare to set up new block
   block_t *block = &block_buffer[block_buffer_head];
 

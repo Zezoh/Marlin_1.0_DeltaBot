@@ -51,6 +51,8 @@ cp "$T"/shim/*.h "$P/"; cp "$T/planner_speed_test.cpp" "$P/"
 (cd "$P" && $CXX -I. planner_speed_test.cpp planner.cpp -o speed); "$P/speed"
 cp "$T/planner_start_test.cpp" "$P/"
 (cd "$P" && $CXX -I. planner_start_test.cpp planner.cpp -o start); "$P/start" 600 12 150 40 6; "$P/start" 2500 20 150 40 6
+cp "$T/planner_split_test.cpp" "$P/"
+(cd "$P" && $CXX -I. planner_split_test.cpp planner.cpp -o split); "$P/split"
 
 echo "== FAT file system"
 if command -v mkfs.fat >/dev/null && command -v mcopy >/dev/null; then
